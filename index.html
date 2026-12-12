@@ -336,6 +336,34 @@
         <p id="finalNoteRow" class="hidden"><span class="text-gray-400">Note:</span> <span id="finalNote" class="text-gray-300 italic"></span></p>
       </div>
 
+      <!-- Calendar Sync Box (Google Calendar + Apple Calendar .ics) -->
+      <div class="bg-gray-800/60 border border-blue-500/25 rounded-2xl p-4 text-left mb-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-blue-300 flex items-center gap-1.5">
+            <span>📅</span> Save to Calendar
+          </span>
+          <span class="text-[10px] text-gray-400">Pick shared calendar on save</span>
+        </div>
+
+        <!-- Optional Shared Google Calendar Email/ID Selector -->
+        <div>
+          <label for="sharedCalId" class="block text-[11px] text-gray-400 mb-1">
+            Shared Google Calendar ID / Email (optional — or select from dropdown in Google Calendar):
+          </label>
+          <input type="text" id="sharedCalId" oninput="refreshCalendarLinks()" placeholder="e.g. shared-calendar@group.calendar.google.com" class="w-full bg-gray-900/90 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+        </div>
+
+        <!-- Per-Date Google Calendar Buttons -->
+        <div id="googleCalButtons" class="space-y-2">
+          <!-- Injected dynamically for each selected date -->
+        </div>
+
+        <!-- Multi-Date .ics Download Button -->
+        <button type="button" onclick="downloadICS()" class="w-full py-2.5 bg-gray-900/90 hover:bg-gray-800 text-gray-200 font-semibold rounded-xl border border-gray-700 transition text-xs flex items-center justify-center gap-2">
+          <span>📥 Download .ics (Apple / All Dates)</span>
+        </button>
+      </div>
+
       <!-- Action Buttons -->
       <div class="space-y-2.5">
         <a id="imessageBtn" href="#" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg">
@@ -497,7 +525,7 @@
 
       const { startDate, endDate } = getRollingWindowBounds();
 
-      // Update Header Range Label (e.g., "Nov 19 – Dec 19, 2026")
+      // Update Header Range Label (e.g., "Dec 10 – Jan 10, 2027")
       const startLabel = `${monthAbbrs[startDate.getMonth()]} ${startDate.getDate()}`;
       const endLabel = `${monthAbbrs[endDate.getMonth()]} ${endDate.getDate()}, ${endDate.getFullYear()}`;
       document.getElementById("calendarMonthYear").innerText = `${startLabel} – ${endLabel}`;
@@ -687,9 +715,143 @@
       const smsBody = `Knock knock! You've got a reservation 🎟️%0A%0ADates: ${encodeURIComponent(formattedDates)}%0AActivity: ${encodeURIComponent(activitySummary)}%0AFood Preference: ${encodeURIComponent(foodSummary)}` + (userNote ? `%0ANote: ${encodeURIComponent(userNote)}` : '');
       document.getElementById("imessageBtn").href = `sms:${TARGET_PHONE}&body=${smsBody}`;
 
+      // Build Google Calendar links for each chosen date
+      refreshCalendarLinks();
+
       submitBtn.disabled = false;
       submitBtn.innerHTML = "<span>Confirm & Submit Itinerary 🚀</span>";
       nextStep(6);
+    }
+
+    // Build Google Calendar URLs for each selected date (supporting optional shared calendar ID)
+    function refreshCalendarLinks() {
+      const container = document.getElementById("googleCalButtons");
+      if (!container) return;
+      container.innerHTML = "";
+
+      const activitySummary = getFormattedActivitySummary();
+      const foodSummary = getFormattedFoodSummary();
+      const userNote = document.getElementById("userNote").value.trim();
+      const sharedCalId = document.getElementById("sharedCalId").value.trim();
+
+      const eventTitle = "Reserved for Sasha :33";
+      const detailsLines = [
+        `Activity: ${activitySummary}`,
+        `Food Choice: ${foodSummary}`
+      ];
+      if (userNote) {
+        detailsLines.push(`Note: ${userNote}`);
+      }
+      const eventDetails = detailsLines.join("\n");
+
+      const locationText = spotType === 'specific'
+        ? document.getElementById("specificInput").value.trim()
+        : "";
+
+      selectedDates.forEach(dateStr => {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dateCompact = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+        const labelDate = `${monthAbbrs[m - 1]} ${d}, ${y}`;
+
+        // Default evening window: 6:00 PM – 9:00 PM local time
+        const datesParam = `${dateCompact}T180000/${dateCompact}T210000`;
+
+        const params = new URLSearchParams({
+          action: "TEMPLATE",
+          text: eventTitle,
+          dates: datesParam,
+          details: eventDetails
+        });
+
+        if (locationText) {
+          params.set("location", locationText);
+        }
+        if (sharedCalId) {
+          params.set("src", sharedCalId);
+        }
+
+        const gcalUrl = `https://calendar.google.com/calendar/render?${params.toString()}`;
+
+        const linkBtn = document.createElement("a");
+        linkBtn.href = gcalUrl;
+        linkBtn.target = "_blank";
+        linkBtn.rel = "noopener noreferrer";
+        linkBtn.className = "w-full py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-2 shadow";
+        linkBtn.innerHTML = `<span>🗓️ Add ${labelDate} to Google Calendar</span>`;
+
+        container.appendChild(linkBtn);
+      });
+    }
+
+    // Generate & Download Universal .ics File (Apple Calendar / Outlook / Multi-Date Import)
+    function downloadICS() {
+      if (selectedDates.length === 0) {
+        showToast("No dates selected!");
+        return;
+      }
+
+      const activitySummary = getFormattedActivitySummary();
+      const foodSummary = getFormattedFoodSummary();
+      const userNote = document.getElementById("userNote").value.trim();
+      const locationText = spotType === 'specific'
+        ? document.getElementById("specificInput").value.trim()
+        : "";
+
+      const escapeICS = (str) =>
+        str.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+
+      const descLines = [
+        `Activity: ${activitySummary}`,
+        `Food Choice: ${foodSummary}`
+      ];
+      if (userNote) {
+        descLines.push(`Note: ${userNote}`);
+      }
+      const descRaw = descLines.join("\n");
+
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const nowStamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+
+      const icsLines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Rigatoni Invitation//Date Reservation//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH"
+      ];
+
+      selectedDates.forEach((dateStr, idx) => {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dateCompact = `${y}${pad(m)}${pad(d)}`;
+        icsLines.push(
+          "BEGIN:VEVENT",
+          `UID:rigatoni-date-${dateCompact}-${idx}@rigatoni.app`,
+          `DTSTAMP:${nowStamp}`,
+          `DTSTART:${dateCompact}T180000`,
+          `DTEND:${dateCompact}T210000`,
+          `SUMMARY:${escapeICS("Reserved for Sasha :33")}`,
+          `DESCRIPTION:${escapeICS(descRaw)}`
+        );
+        if (locationText) {
+          icsLines.push(`LOCATION:${escapeICS(locationText)}`);
+        }
+        icsLines.push("END:VEVENT");
+      });
+
+      icsLines.push("END:VCALENDAR");
+
+      const blob = new Blob([icsLines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "reserved-for-sasha.ics";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      showToast("Downloaded .ics calendar file! 📅");
     }
 
     // Helper: Toast Notifications
@@ -700,7 +862,7 @@
       setTimeout(() => toast.classList.add("hidden"), 3200);
     }
 
-    // Helper: Copy Summary to Clipboard (iFrame safe)
+    // Helper: Copy Summary to Clipboard (Fallback-safe for iFrames)
     function copyToClipboard() {
       const dates = document.getElementById("finalDates").innerText;
       const activity = document.getElementById("finalActivity").innerText;
@@ -708,13 +870,31 @@
       const note = document.getElementById("finalNote").innerText;
 
       const text = `Knock knock! You've got a reservation 🎟️\n\nDates: ${dates}\nActivity: ${activity}\nFood Preference: ${food}` + (note ? `\nNote: ${note}` : '');
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          showToast("Copied reservation details to clipboard! 📋");
+        }).catch(() => fallbackCopyText(text));
+      } else {
+        fallbackCopyText(text);
+      }
+    }
+
+    function fallbackCopyText(text) {
       const textArea = document.createElement("textarea");
       textArea.value = text;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
       document.body.appendChild(textArea);
+      textArea.focus();
       textArea.select();
-      document.execCommand('copy');
+      try {
+        document.execCommand("copy");
+        showToast("Copied reservation details to clipboard! 📋");
+      } catch (err) {
+        showToast("Unable to copy automatically.");
+      }
       document.body.removeChild(textArea);
-      showToast("Copied reservation details to clipboard! 📋");
     }
 
     // Helper: Reset Everything
@@ -728,11 +908,11 @@
       document.getElementById("specificInput").value = "";
       document.getElementById("dietaryNotes").value = "";
       document.getElementById("userNote").value = "";
-      document.getElementById("selectedCount").innerText = "0";
-      document.getElementById("step2Next").disabled = true;
       document.getElementById("noBtn").style.transform = "none";
       document.getElementById("noBtn").style.display = "block";
       document.getElementById("dogPupil").setAttribute("r", "3.5");
+      document.getElementById("selectedCount").innerText = "0";
+      document.getElementById("step2Next").disabled = true;
       document.querySelectorAll(".craving-btn").forEach(btn => {
         btn.classList.remove("bg-rose-500", "text-white", "border-rose-400");
         btn.classList.add("bg-gray-800", "text-gray-300");
